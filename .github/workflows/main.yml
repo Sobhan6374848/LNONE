@@ -1,0 +1,49 @@
+name: Build LNONE APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip Project
+        run: |
+          mkdir -p game_src
+          for z in *.zip; do unzip -q -o "$z" -d game_src; done
+
+      - name: Setup Godot 4.3 and Export APK
+        run: |
+          set -e
+          CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/godot"
+          TPL_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/godot/export_templates/4.3.stable"
+          mkdir -p "$HOME/.local/bin" "$CFG_DIR" "$TPL_DIR"
+
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -O godot.zip
+          unzip -q godot.zip -d "$HOME/.local/bin"
+          mv "$HOME/.local/bin/Godot_v4.3-stable_linux.x86_64" "$HOME/.local/bin/godot"
+          chmod +x "$HOME/.local/bin/godot"
+
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O tpl.zip
+          unzip -q tpl.zip -d /tmp/tpl
+          mv /tmp/tpl/templates/* "$TPL_DIR/"
+
+          keytool -genkey -v -keystore "$HOME/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          SDK_PATH="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          JAVA_PATH="${JAVA_HOME_17_X64:-${JAVA_HOME:-/usr/lib/jvm/temurin-17-jdk-amd64}}"
+
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\nexport/android/java_sdk_path = "%s"\n' "$SDK_PATH" "$HOME/debug.keystore" "$JAVA_PATH" > "$CFG_DIR/editor_settings-4.3.tres"
+
+          PROJ_DIR=$(dirname "$(find game_src -name 'project.godot' | head -n 1)")
+          export PATH="$HOME/.local/bin:$PATH"
+          timeout 120 godot --headless --path "$PROJ_DIR" --import || true
+          godot --headless --path "$PROJ_DIR" --export-debug "Android" "$GITHUB_WORKSPACE/LNONE.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LNONE-Android-APK
+          path: LNONE.apk
+          
